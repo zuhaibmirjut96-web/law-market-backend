@@ -101,7 +101,7 @@ app.post('/api/lawyers/register', writeLimit, wrap(async (req, res) => {
 
 // Admin lawyer management
 app.get('/api/admin/lawyers', auth.requireAdmin, wrap(async (req, res) => {
-  const rows = await db.listLawyers({ status: str(req.query.status, 30) || undefined });
+  const rows = await db.listLawyers({ status: str(req.query.status, 30) || undefined, includeInactive: true });
   res.json({ lawyers: rows });
 }));
 app.patch('/api/admin/lawyers/:id', auth.requireAdmin, wrap(async (req, res) => {
@@ -155,6 +155,12 @@ app.patch('/api/admin/cases/:id', auth.requireAdmin, wrap(async (req, res) => {
   res.json({ case: row });
 }));
 
+app.delete('/api/admin/cases/:id', auth.requireAdmin, wrap(async (req, res) => {
+  const ok = await db.deleteCase(req.params.id);
+  if (!ok) return res.status(404).json({ error: 'Case not found' });
+  res.json({ deleted: true });
+}));
+
 // ---------- Reviews ----------
 app.post('/api/reviews', writeLimit, wrap(async (req, res) => {
   const b = req.body || {};
@@ -166,6 +172,14 @@ app.post('/api/reviews', writeLimit, wrap(async (req, res) => {
   }
   const row = await db.createReview({ lawyer_id: lawyer.id, client_name: str(b.client_name, 120), rating, comment: str(b.comment, 1000) || null });
   res.status(201).json({ review: row, message: 'Review submitted — visible after admin approval' });
+}));
+app.get('/api/admin/reviews', auth.requireAdmin, wrap(async (req, res) => {
+  res.json({ reviews: await db.listAllReviews() });
+}));
+app.delete('/api/admin/reviews/:id', auth.requireAdmin, wrap(async (req, res) => {
+  const ok = await db.deleteReview(req.params.id);
+  if (!ok) return res.status(404).json({ error: 'Review not found' });
+  res.json({ deleted: true });
 }));
 app.post('/api/admin/reviews/:id/approve', auth.requireAdmin, wrap(async (req, res) => {
   const row = await db.approveReview(req.params.id);
@@ -202,12 +216,12 @@ app.patch('/api/admin/appointments/:id', auth.requireAdmin, wrap(async (req, res
 // ---------- Settings (admin only; payout encrypted at rest) ----------
 app.get('/api/admin/settings', auth.requireAdmin, wrap(async (req, res) => {
   const s = await db.getSettings();
-  const payout = decryptJSON(s.payout_encrypted);
+  let payout = null; try { payout = decryptJSON(s && s.payout_encrypted); } catch (e) { payout = null; }
   res.json({
-    commission_pct: Number(s.commission_pct),
-    adsense_publisher_id: s.adsense_publisher_id || null,
+    commission_pct: Number((s && s.commission_pct) ?? 12.5),
+    adsense_publisher_id: (s && s.adsense_publisher_id) || null,
     payout: payout ? { ...payout, iban: payout.iban ? '••••' + String(payout.iban).slice(-4) : null } : null,
-    payout_configured: !!s.payout_encrypted,
+    payout_configured: !!(s && s.payout_encrypted),
     encryption_configured: hasKey(),
   });
 }));
@@ -236,13 +250,13 @@ app.put('/api/admin/settings', auth.requireAdmin, wrap(async (req, res) => {
     patch.payout_encrypted = encryptJSON(payout); // AES-256-GCM; plaintext never stored
   }
   const s = await db.updateSettings(patch);
-  res.json({ saved: true, commission_pct: Number(s.commission_pct), adsense_publisher_id: s.adsense_publisher_id || null, payout_configured: !!s.payout_encrypted });
+  res.json({ saved: true, commission_pct: Number((s && s.commission_pct) ?? 12.5), adsense_publisher_id: (s && s.adsense_publisher_id) || null, payout_configured: !!(s && s.payout_encrypted) });
 }));
 
 // Public, safe subset for frontend (commission + AdSense for ad slots)
 app.get('/api/public-settings', wrap(async (req, res) => {
   const s = await db.getSettings();
-  res.json({ commission_pct: Number(s.commission_pct), adsense_publisher_id: s.adsense_publisher_id || null });
+  res.json({ commission_pct: Number((s && s.commission_pct) ?? 12.5), adsense_publisher_id: (s && s.adsense_publisher_id) || null });
 }));
 
 app.use((req, res) => res.status(404).json({ error: 'Not found' }));

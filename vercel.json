@@ -1,0 +1,1 @@
+{"builds":[{"src":"src/server.js","use":"@vercel/node"}],"routes":[{"dest":"src/server.js","src":"/api/(.*)"}],"version":2}
